@@ -638,7 +638,12 @@ end
 
 function IMAP4.__send_command(self, tag, cmd, args)
     self.__tags[tag] = self:__buildcmd(cmd, args)
-    assert(self.__connection:send(tag..' '..self.__tags[tag]))
+    --assert(self.__connection:send(tag..' '..self.__tags[tag]))
+
+    result, errmsg = self.__connection:send(tag..' '..self.__tags[tag])
+    if result == nil then
+        error(errmsg)
+    end
 end
 
 function IMAP4.__send_continuation(self, server_data)
@@ -1083,12 +1088,16 @@ end
 
 function IMAP4.search(self, criteria, opt_charset, literals)
     --[[
-        Use of `literals` to send `opt_charset` is not supported
+        Use of `literals` to send `opt_charset` is not supported.
+        Criteria is sent verbatim (the 'NQ' no-quote flag): multi-atom
+        searches such as 'BEFORE 1-Jun-2026' must reach the server as a
+        command sequence, not as a quoted string.  Quote individual strings
+        yourself where the RFC requires it, e.g. 'SUBJECT "team meeting"'.
     --]]
     self:__check_args({'opt_charset', 'criteria'},
                       literals,
                       { criteria or '', 
-                        "You must specify search criteria" } )
+                        "You must specify search criteria", 'NQ' } )
 
     table.insert(self.__argt, 1, {opt_charset or ' ', '', 'C' } )
     return self:__do_cmd('SEARCH', self:__build_arg_str())
@@ -1117,8 +1126,12 @@ function IMAP4.starttls(self)
     if r:getTaggedResult() == 'OK' then
         self.__connection:settimeout(nil)
         self.__connection = ssl.wrap(self.__connection, self.__sslparams)
-        assert(self.__connection:dohandshake())
-        self.__connection:settimeout(0)
+        --assert(self.__connection:dohandshake())
+        result, errmsg = self.__connection:dohandshake()
+        if result == nil then
+            error(errmsg)
+        end
+        assert(self.__connection:settimeout(0))
     end
     return r
 end
@@ -1336,9 +1349,19 @@ function IMAP4.new(self, hostname, port, ssl_opts, options)
     -- now handle object initialization
     o.host = hostname or 'localhost'
     if not ssl_opts.protocol or ssl_opts.protocol == 'tlsv1' then
+        -- NOTE quirk kept for compatibility: 'tlsv1' here means "start in
+        -- plain text on 143, upgrade later with starttls()".  __open_connection
+        -- only wraps the socket when the protocol is anything *other* than
+        -- 'tlsv1'.  For an immediately TLS-wrapped connection use 'sslv23'
+        -- (auto-negotiate; with current OpenSSL only TLS 1.2/1.3 are offered)
+        -- or an explicit tlsv1_1/1_2/1_3.
         o.port = port or IMAP4_port
     elseif ssl_opts.protocol == 'sslv23' or
-           ssl_opts.protocol == 'sslv3' then
+           ssl_opts.protocol == 'sslv3' or
+           ssl_opts.protocol == 'tlsv1_1' or
+           ssl_opts.protocol == 'tlsv1_2' or
+           ssl_opts.protocol == 'tlsv1_3' or
+           ssl_opts.protocol == 'any' then
         o.port = port or IMAP4_SSL_port
     else
         error("Invalid ssl_proto value: "..ssl_opts.protocol)
@@ -1355,7 +1378,7 @@ function IMAP4.new(self, hostname, port, ssl_opts, options)
     o.__received_data = ''
     o.__sslparams = {
                      mode = "client",
-                     protocol = ssl_opts.protocol or 'tlsv1'
+                     protocol = ssl_opts.protocol or 'tlsv1',
                     }
     
     -- get greeting

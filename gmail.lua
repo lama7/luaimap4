@@ -15,7 +15,7 @@ function chk_result(r)
     return r
 end
 
-imap = imaplib.IMAP4:new("imap.gmail.com", nil, {protocol = 'sslv3'})
+imap = imaplib.IMAP4:new("imap.gmail.com", nil, {protocol = 'sslv23'})
 local r = chk_result(imap:capability())
 capability = r:getUntaggedContent('CAPABILITY')[1]
 if not capability:find('IMAP4rev1') then
